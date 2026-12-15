@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: Python Syntax & Core Smoke Checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: requirements.txt
+
+      - name: Install dependencies
+        run: |
+          uv pip install --system -r requirements.txt pytest
+
+      - name: Compile check
+        run: |
+          python -m compileall -q main.py data_provider src scripts
+
+      - name: Import & CLI doctor smoke check
+        run: |
+          python scripts/update_stock_list.py --help
+          python -c "import main, data_provider, src.core.pipeline, src.analyzer, src.notification"
+          python main.py --doctor || true
+
+      - name: Run unit tests
+        run: |
+          python -m pytest -q tests/
