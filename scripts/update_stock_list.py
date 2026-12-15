@@ -15,7 +15,7 @@ import sys
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-REPO = "Carlnait/a-share-daily-analysis"
+REPO = "Carlnait/ashare-pulse"
 WORKFLOW_FILE = "00-daily-analysis.yml"
 SINA_HQ_NODE_URL = (
     "https://vip.stock.finance.sina.com.cn/quotes_service/api/"
