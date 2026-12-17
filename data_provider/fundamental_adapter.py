@@ -693,7 +693,89 @@ class AkshareFundamentalAdapter:
 
         has_content = bool(result["growth"] or result["earnings"] or result["institution"])
         result["status"] = "partial" if has_content else "not_supported"
+        try:
+            profile = self.get_company_profile(stock_code)
+            if profile:
+                result["company_profile"] = profile
+                if profile.get("source"):
+                    result["source_chain"].append(f"profile:{profile['source']}")
+        except Exception as exc:
+            result["errors"].append(f"company_profile:{type(exc).__name__}")
         return result
+
+    @staticmethod
+    def _extract_region_label(raw_address: Any) -> str:
+        """Extract concise province/city label from a registered address."""
+        text = _safe_str(raw_address)
+        if not text:
+            return ""
+        # Match municipalities first
+        muni = re.match(r"^(北京市|上海市|天津市|重庆市)", text)
+        if muni:
+            return muni.group(1).rstrip("市")
+        # Match province + city (e.g. 浙江省杭州市... -> 浙江杭州)
+        prov_city = re.match(
+            r"^(?:中国)?([\u4e00-\u9fa5]{2,4}?)(?:省|自治区)([\u4e00-\u9fa5]{2,5}?)(?:市|州|盟|地区)",
+            text,
+        )
+        if prov_city:
+            return f"{prov_city.group(1)}{prov_city.group(2)}"
+        prov_only = re.match(r"^(?:中国)?([\u4e00-\u9fa5]{2,4}?)(?:省|市|自治区)", text)
+        if prov_only:
+            return prov_only.group(1)
+        return text[:12]
+
+    @staticmethod
+    def _extract_listing_year(raw_date: Any) -> str:
+        """Normalize listing date strings to '<YYYY>年' when parseable."""
+        text = _safe_str(raw_date)
+        if not text:
+            return ""
+        match = re.search(r"((?:19|20)\d{2})", text)
+        if match:
+            return f"{match.group(1)}年"
+        return text[:12]
+
+    def get_company_profile(self, stock_code: str) -> Dict[str, Any]:
+        """Fetch concise static company profile using non-Eastmoney sources (fail-open)."""
+        code = _normalize_code(stock_code)
+        if not code:
+            return {}
+
+        profile: Dict[str, Any] = {}
+        cninfo_df, cninfo_src, _ = self._call_df_candidates([
+            ("stock_profile_cninfo", {"symbol": code}),
+        ])
+        if cninfo_df is not None and not cninfo_df.empty:
+            row = cninfo_df.iloc[0]
+            industry = _safe_str(_pick_by_keywords(row, ["所属行业", "行业", "证监会行业"]))
+            main_business = _safe_str(_pick_by_keywords(row, ["主营业务", "公司简介", "经营范围"]))
+            region = self._extract_region_label(_pick_by_keywords(row, ["注册地址", "办公地址", "所属地域", "省份"]))
+            listing_year = self._extract_listing_year(_pick_by_keywords(row, ["上市日期", "上市时间", "成立日期"]))
+            if industry:
+                profile["industry"] = industry
+            if main_business:
+                profile["main_business"] = main_business[:180]
+            if region:
+                profile["region"] = region
+            if listing_year:
+                profile["listing_year"] = listing_year
+            if cninfo_src:
+                profile["source"] = cninfo_src
+
+        if not profile.get("main_business"):
+            ths_df, ths_src, _ = self._call_df_candidates([
+                ("stock_zyjs_ths", {"symbol": code}),
+            ])
+            if ths_df is not None and not ths_df.empty:
+                row = ths_df.iloc[0]
+                main_biz = _safe_str(_pick_by_keywords(row, ["主营业务", "产品名称", "产品类型", "经营范围"]))
+                if main_biz:
+                    profile["main_business"] = main_biz[:180]
+                    if ths_src and not profile.get("source"):
+                        profile["source"] = ths_src
+
+        return profile
 
     def get_capital_flow(self, stock_code: str, top_n: int = 5) -> Dict[str, Any]:
         """

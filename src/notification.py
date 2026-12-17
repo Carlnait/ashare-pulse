@@ -1346,6 +1346,7 @@ class NotificationService(
                     f"**Confidence：{confidence_stars}**",
                     "",
                 ])
+                self._append_company_profile(report_lines, result)
                 self._append_market_snapshot(report_lines, result)
 
                 # 核心看点
@@ -2503,6 +2504,37 @@ class NotificationService(
         if not mapping:
             return raw_source
         return mapping.get(normalize_report_language(language), mapping.get("en", raw_source))
+
+    @staticmethod
+    def _append_company_profile(lines: List[str], result: AnalysisResult) -> None:
+        """Append compact company profile summary block for Markdown channels."""
+        dashboard = getattr(result, "dashboard", None)
+        cp = dashboard.get("company_profile") if isinstance(dashboard, dict) else None
+        if not isinstance(cp, dict) or not cp:
+            return
+        meta_parts = [
+            str(cp.get(k) or "").strip()
+            for k in ("industry", "company_type", "region", "listing_year")
+            if str(cp.get(k) or "").strip()
+        ]
+        mv_parts = []
+        if cp.get("total_mv"):
+            mv_parts.append(f"总市值 {cp['total_mv']}")
+        if cp.get("circ_mv"):
+            mv_parts.append(f"流通 {cp['circ_mv']}")
+        meta_parts.extend(mv_parts)
+        main_biz = str(cp.get("main_business") or "").strip()
+        concepts = cp.get("concepts") if isinstance(cp.get("concepts"), list) else []
+        concepts_text = " / ".join(str(c).strip() for c in concepts if str(c).strip())
+        if not (meta_parts or main_biz or concepts_text):
+            return
+        if meta_parts:
+            lines.append(f"> 🏢 **公司名片**：{' · '.join(meta_parts)}")
+        if main_biz:
+            lines.append(f"> **主营业务**：{main_biz}")
+        if concepts_text:
+            lines.append(f"> **核心概念**：{concepts_text}")
+        lines.append("")
 
     def _append_market_snapshot(self, lines: List[str], result: AnalysisResult) -> None:
         snapshot = getattr(result, 'market_snapshot', None)

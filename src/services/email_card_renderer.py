@@ -58,6 +58,11 @@ _UI_TEXT: Dict[str, Dict[str, str]] = {
         "alert_pill": "预警",
         "generated_at": "生成时间",
         "analysis_model": "分析模型",
+        "company_profile": "公司名片",
+        "main_business": "主营业务",
+        "total_mv": "总市值",
+        "circ_mv": "流通市值",
+        "concepts": "核心概念",
     },
     "en": {
         "eyebrow_dashboard": "DECISION BRIEF",
@@ -95,6 +100,11 @@ _UI_TEXT: Dict[str, Dict[str, str]] = {
         "alert_pill": "Alerts",
         "generated_at": "Generated",
         "analysis_model": "Model",
+        "company_profile": "Company Profile",
+        "main_business": "Core Business",
+        "total_mv": "Mkt Cap",
+        "circ_mv": "Float Cap",
+        "concepts": "Themes",
     },
     "ko": {
         "eyebrow_dashboard": "의사결정 리포트",
@@ -132,6 +142,11 @@ _UI_TEXT: Dict[str, Dict[str, str]] = {
         "alert_pill": "경보",
         "generated_at": "생성 시각",
         "analysis_model": "분석 모델",
+        "company_profile": "기업 프로필",
+        "main_business": "주요 사업",
+        "total_mv": "시가총액",
+        "circ_mv": "유통시총",
+        "concepts": "핵심 테마",
     },
 }
 
@@ -295,6 +310,35 @@ def _prepare_market_review(mv: Any) -> Dict[str, Any]:
     }
 
 
+def _prepare_company_profile(cp: Any) -> Optional[Dict[str, Any]]:
+    if cp is None:
+        return None
+    main_business = str(getattr(cp, "main_business", "") or "").strip()
+    industry = str(getattr(cp, "industry", "") or "").strip()
+    concepts = [str(c).strip() for c in (getattr(cp, "concepts", ()) or ()) if str(c).strip()]
+    total_mv = str(getattr(cp, "total_mv", "") or "").strip()
+    circ_mv = str(getattr(cp, "circ_mv", "") or "").strip()
+    meta_badges = [
+        str(val).strip()
+        for val in (
+            getattr(cp, "company_type", ""),
+            getattr(cp, "region", ""),
+            getattr(cp, "listing_year", ""),
+        )
+        if str(val or "").strip()
+    ]
+    if not any((main_business, industry, concepts, total_mv, circ_mv, meta_badges)):
+        return None
+    return {
+        "main_business": main_business,
+        "industry": industry,
+        "concepts": concepts,
+        "meta_badges": meta_badges,
+        "total_mv": total_mv,
+        "circ_mv": circ_mv,
+    }
+
+
 def _prepare_stock(s: Any) -> Dict[str, Any]:
     sniper_levels = list(getattr(s, "sniper_levels", ()) or ())
     snapshot_items = list(getattr(s, "snapshot_items", ()) or ())
@@ -334,6 +378,7 @@ def _prepare_stock(s: Any) -> Dict[str, Any]:
         "data_sources": getattr(s, "data_sources", ""),
         "empty_news_disclosure": getattr(s, "empty_news_disclosure", ""),
         "context_sections": list(getattr(s, "context_sections", ()) or ()),
+        "company_profile": _prepare_company_profile(getattr(s, "company_profile", None)),
     }
 
 

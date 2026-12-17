@@ -4767,6 +4767,11 @@ class DataFetcherManager:
             bundle_chain,
             institution_errors,
         )
+        company_profile_payload = bundle_payload.get("company_profile") if isinstance(bundle_payload, dict) else None
+        if isinstance(company_profile_payload, dict) and any(
+            v for k, v in company_profile_payload.items() if k != "source" and v
+        ):
+            result_ctx["company_profile"] = dict(company_profile_payload)
 
         # capital flow
         if is_etf:

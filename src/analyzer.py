@@ -2542,6 +2542,15 @@ class GeminiAnalyzer:
             "market_conditions": 市场环境贡献度(0-100),
             "strongest_bullish_signal": "最强看多信号名称",
             "strongest_bearish_signal": "最强看空信号名称"
+        },
+
+        "company_profile": {
+            "main_business": "1-2句话说清公司主营业务、核心产品与主要应用场景（40-80字）",
+            "industry": "所属细分行业（如：电网设备）",
+            "concepts": ["核心概念1", "核心概念2", "核心概念3"],
+            "company_type": "企业性质（央企/国企/民企/外资/其他）",
+            "region": "总部省市（如：浙江杭州）",
+            "listing_year": "上市年份（如：2010年）"
         }
     },
 
@@ -2730,6 +2739,15 @@ class GeminiAnalyzer:
             "market_conditions": 市场环境贡献度(0-100),
             "strongest_bullish_signal": "最强看多信号名称",
             "strongest_bearish_signal": "最强看空信号名称"
+        },
+
+        "company_profile": {
+            "main_business": "1-2句话说清公司主营业务、核心产品与主要应用场景（40-80字）",
+            "industry": "所属细分行业（如：电网设备）",
+            "concepts": ["核心概念1", "核心概念2", "核心概念3"],
+            "company_type": "企业性质（央企/国企/民企/外资/其他）",
+            "region": "总部省市（如：浙江杭州）",
+            "listing_year": "上市年份（如：2010年）"
         }
     },
 
@@ -2893,6 +2911,15 @@ Output strictly in the following JSON format. This is a complete Decision Dashbo
             "market_conditions": market conditions contribution (0-100),
             "strongest_bullish_signal": "Name of the strongest bullish signal",
             "strongest_bearish_signal": "Name of the strongest bearish signal"
+        },
+
+        "company_profile": {
+            "main_business": "1-2 sentences describing core business and flagship products",
+            "industry": "Sub-industry classification",
+            "concepts": ["Core theme 1", "Core theme 2", "Core theme 3"],
+            "company_type": "Ownership type (SOE/Private/Foreign/Other)",
+            "region": "Headquarters city/province",
+            "listing_year": "Listing year (e.g. 2010)"
         }
     },
 
@@ -5005,6 +5032,7 @@ Output strictly in the following JSON format. This is a complete Decision Dashbo
                 result.market_snapshot = self._build_market_snapshot(context)
                 result.model_used = model_used
                 result.report_language = report_language
+                self._enrich_company_profile(result, context)
                 normalize_chip_structure_availability(result, context.get("chip"))
 
                 # 内容完整性校验（可选）
@@ -5461,6 +5489,39 @@ Output strictly in the following JSON format. This is a complete Decision Dashbo
 | 资料日期 | {institution_data.get('date', 'N/A')} | 来源 {institution_data.get('source', 'N/A')} |
 
 > 三大法人是台股的筹码过滤器（相当于 A 股主力资金/龙虎榜的角色，但口径不同、不可混用）：外资与投信同向净买支持价格、同向净卖压制价格。请据此判断台股筹码结构，不要在有本数据时写“筹码结构：数据缺失”。
+"""
+
+        company_profile_ctx = (
+            fundamental_context.get("company_profile")
+            if isinstance(fundamental_context, dict)
+            else None
+        )
+        if isinstance(company_profile_ctx, dict) and any(
+            company_profile_ctx.get(k) for k in ("industry", "main_business", "region", "listing_year")
+        ):
+            if english:
+                prompt += f"""
+### Company Static Profile (Reference)
+| Field | Value |
+|------|------|
+| Industry | {company_profile_ctx.get('industry') or 'N/A'} |
+| Region | {company_profile_ctx.get('region') or 'N/A'} |
+| Listing Year | {company_profile_ctx.get('listing_year') or 'N/A'} |
+| Main Business | {company_profile_ctx.get('main_business') or 'N/A'} |
+
+> Use these verified static facts when filling `dashboard.company_profile` and supplement concise core business/themes if brief.
+"""
+            else:
+                prompt += f"""
+### 公司基础档案（参考信息）
+| 字段 | 内容 |
+|------|------|
+| 所属行业 | {company_profile_ctx.get('industry') or 'N/A'} |
+| 总部地域 | {company_profile_ctx.get('region') or 'N/A'} |
+| 上市年份 | {company_profile_ctx.get('listing_year') or 'N/A'} |
+| 主营业务摘要 | {company_profile_ctx.get('main_business') or 'N/A'} |
+
+> 填写 `dashboard.company_profile` 时请优先依据以上客观档案，并精炼出 1-2 句主营业务介绍和 3-5 个核心概念标签。
 """
 
         # 添加筹码分布数据
@@ -5973,14 +6034,103 @@ Output the complete Decision Dashboard in JSON format."""
         }
 
         if realtime:
+            mv_total = self._format_market_cap(realtime.get('total_mv'))
+            mv_circ = self._format_market_cap(realtime.get('circ_mv'))
             snapshot.update({
                 "price": self._format_price(realtime.get('price')),
                 "volume_ratio": realtime.get('volume_ratio', 'N/A'),
                 "turnover_rate": self._format_percent(realtime.get('turnover_rate')),
                 "source": getattr(realtime.get('source'), 'value', realtime.get('source', 'N/A')),
             })
+            if mv_total:
+                snapshot["total_mv"] = mv_total
+            if mv_circ:
+                snapshot["circ_mv"] = mv_circ
 
         return snapshot
+
+    @staticmethod
+    def _format_market_cap(value: Any, report_language: str = "zh") -> str:
+        """Format market capitalization (raw RMB yuan) into a compact label."""
+        if value is None or isinstance(value, bool):
+            return ""
+        if isinstance(value, str):
+            stripped = value.strip()
+            if not stripped or stripped in {"N/A", "nan", "None", "-"}:
+                return ""
+            try:
+                num = float(stripped.replace(",", ""))
+            except ValueError:
+                return stripped
+        else:
+            try:
+                num = float(value)
+            except (TypeError, ValueError):
+                return ""
+        if not (num > 0) or num != num:
+            return ""
+        if normalize_report_language(report_language) in ("en", "ko"):
+            if num >= 1e12:
+                return f"{num / 1e12:.2f}T"
+            if num >= 1e9:
+                return f"{num / 1e9:.2f}B"
+            if num >= 1e6:
+                return f"{num / 1e6:.1f}M"
+            return f"{num:,.0f}"
+        if num >= 1e12:
+            return f"{num / 1e12:.2f}万亿"
+        if num >= 1e10:
+            return f"{num / 1e8:.1f}亿"
+        if num >= 1e8:
+            return f"{num / 1e8:.2f}亿"
+        if num >= 1e4:
+            return f"{num / 1e4:.0f}万"
+        return f"{num:.0f}"
+
+    def _enrich_company_profile(self, result: AnalysisResult, context: Dict[str, Any]) -> None:
+        """Normalize and merge objective market-cap and static profile fields into dashboard."""
+        if not isinstance(result.dashboard, dict):
+            return
+        raw_cp = result.dashboard.get("company_profile")
+        cp: Dict[str, Any] = dict(raw_cp) if isinstance(raw_cp, dict) else {}
+
+        fc = context.get("fundamental_context")
+        fc_cp = fc.get("company_profile") if isinstance(fc, dict) and isinstance(fc.get("company_profile"), dict) else {}
+        for key in ("industry", "main_business", "region", "listing_year"):
+            existing = str(cp.get(key) or "").strip()
+            if not existing or existing in {"N/A", "未知", "暂无"}:
+                fallback_val = str(fc_cp.get(key) or "").strip()
+                if fallback_val:
+                    cp[key] = fallback_val
+
+        # Normalize concepts list (deduplicate, cap at 5)
+        raw_concepts = cp.get("concepts")
+        concepts: List[str] = []
+        if isinstance(raw_concepts, str):
+            raw_concepts = [p.strip() for p in re.split(r"[,，、;；|]+", raw_concepts)]
+        if isinstance(raw_concepts, (list, tuple)):
+            for item in raw_concepts:
+                text = str(item or "").strip()
+                if text and text not in {"N/A", "未知", "无"} and text not in concepts:
+                    concepts.append(text)
+        if concepts:
+            cp["concepts"] = concepts[:5]
+        elif "concepts" in cp:
+            cp.pop("concepts", None)
+
+        # Merge objective market-cap values (prefer realtime/snapshot over LLM)
+        realtime = context.get("realtime") if isinstance(context.get("realtime"), dict) else {}
+        snapshot = result.market_snapshot if isinstance(result.market_snapshot, dict) else {}
+        lang = getattr(result, "report_language", "zh") or "zh"
+        mv_total = self._format_market_cap(realtime.get("total_mv"), lang) or str(snapshot.get("total_mv") or "").strip()
+        mv_circ = self._format_market_cap(realtime.get("circ_mv"), lang) or str(snapshot.get("circ_mv") or "").strip()
+        if mv_total:
+            cp["total_mv"] = mv_total
+        if mv_circ:
+            cp["circ_mv"] = mv_circ
+
+        if any(cp.get(k) for k in ("main_business", "industry", "concepts", "total_mv", "circ_mv", "company_type", "region", "listing_year")):
+            result.dashboard["company_profile"] = cp
 
     def _check_content_integrity(
         self,
@@ -6253,6 +6403,10 @@ Output the complete Decision Dashboard in JSON format."""
                 score_calibration.setdefault("guardrail_reason", str(guardrail_reason).strip())
             # 归一化 signal_attribution（LLM 可能返回字符串/负数/总和≠100）
             normalize_report_signal_attribution(dashboard)
+            if isinstance(dashboard, dict) and not isinstance(dashboard.get("company_profile"), dict):
+                top_cp = data.get("company_profile")
+                if isinstance(top_cp, dict):
+                    dashboard["company_profile"] = dict(top_cp)
 
             # 优先使用 AI 返回的股票名称（如果原名称无效或包含代码）
             ai_stock_name = data.get('stock_name')

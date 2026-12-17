@@ -115,6 +115,18 @@ class ContextSectionVM:
 
 
 @dataclass(frozen=True)
+class CompanyProfileVM:
+    main_business: str = ""
+    industry: str = ""
+    concepts: Tuple[str, ...] = ()
+    total_mv: str = ""
+    circ_mv: str = ""
+    company_type: str = ""
+    region: str = ""
+    listing_year: str = ""
+
+
+@dataclass(frozen=True)
 class StockReportViewModel:
     code: str
     name: str
@@ -153,6 +165,7 @@ class StockReportViewModel:
     dividend: Tuple[MetricVM, ...] = ()
     # Structured optional context blocks (phase_decision, strategy_synthesis, history)
     context_sections: Tuple[ContextSectionVM, ...] = ()
+    company_profile: Optional[CompanyProfileVM] = None
 
 
 @dataclass(frozen=True)
@@ -586,6 +599,88 @@ def _build_context_sections(
     return tuple(sections)
 
 
+def _build_company_profile(
+    result: Any,
+    dashboard: Mapping[str, Any],
+    sectors: Sequence[str],
+    lang: str,
+) -> Optional[CompanyProfileVM]:
+    """Build lightweight company profile ViewModel with snapshot & fundamental fallbacks."""
+    placeholder_texts = {"未知", "暂无", "未知行业", "Unknown", "unknown"}
+
+    def _clean(val: Any) -> str:
+        t = _text(val)
+        return "" if t in placeholder_texts else t
+
+    def _format_mv(val: Any) -> str:
+        if val is None or isinstance(val, bool):
+            return ""
+        num = _to_float(val)
+        if num is None or not (num > 0):
+            t = _clean(val)
+            return t if any(ch.isdigit() for ch in t) else ""
+        # Raw yuan (> 1e5) -> human-readable compact string
+        if num >= 1e5:
+            if lang in ("en", "ko"):
+                if num >= 1e12:
+                    return f"{num / 1e12:.2f}T"
+                if num >= 1e9:
+                    return f"{num / 1e9:.2f}B"
+                if num >= 1e6:
+                    return f"{num / 1e6:.1f}M"
+                return f"{num:,.0f}"
+            if num >= 1e12:
+                return f"{num / 1e12:.2f}万亿"
+            if num >= 1e10:
+                return f"{num / 1e8:.1f}亿"
+            if num >= 1e8:
+                return f"{num / 1e8:.2f}亿"
+            return f"{num / 1e4:.0f}万"
+        # Preserve already-scaled numeric strings with units when possible
+        raw_str = _clean(val)
+        return raw_str
+
+    cp_map = _mapping(dashboard.get("company_profile"))
+    fc = _mapping(getattr(result, "fundamental_context", None))
+    fc_cp = _mapping(fc.get("company_profile"))
+    fc_val = _mapping(_mapping(fc.get("valuation")).get("data"))
+    snap = _mapping(getattr(result, "market_snapshot", None))
+
+    main_business = _clean(cp_map.get("main_business")) or _clean(fc_cp.get("main_business"))
+    industry = _clean(cp_map.get("industry")) or _clean(fc_cp.get("industry"))
+    company_type = _clean(cp_map.get("company_type"))
+    region = _clean(cp_map.get("region")) or _clean(fc_cp.get("region"))
+    listing_year = _clean(cp_map.get("listing_year")) or _clean(fc_cp.get("listing_year"))
+
+    total_mv = _format_mv(cp_map.get("total_mv") or snap.get("total_mv") or fc_val.get("total_mv"))
+    circ_mv = _format_mv(cp_map.get("circ_mv") or snap.get("circ_mv") or fc_val.get("circ_mv"))
+
+    raw_concepts = cp_map.get("concepts")
+    concepts_list: List[str] = []
+    if isinstance(raw_concepts, str):
+        raw_concepts = [p.strip() for p in re.split(r"[,，、;；|]+", raw_concepts)]
+    candidates: Iterable[Any] = raw_concepts if isinstance(raw_concepts, (list, tuple)) and raw_concepts else sectors
+    for item in candidates:
+        c = _clean(item)
+        if c and c != industry and c not in concepts_list:
+            concepts_list.append(c)
+        if len(concepts_list) >= 5:
+            break
+
+    if not any((main_business, industry, concepts_list, total_mv, circ_mv, company_type, region, listing_year)):
+        return None
+    return CompanyProfileVM(
+        main_business=main_business,
+        industry=industry,
+        concepts=tuple(concepts_list),
+        total_mv=total_mv,
+        circ_mv=circ_mv,
+        company_type=company_type,
+        region=region,
+        listing_year=listing_year,
+    )
+
+
 def build_stock_viewmodel(
     result: Any,
     *,
@@ -633,6 +728,8 @@ def build_stock_viewmodel(
         disclosure = _text(empty_news_fn(result, lang))
 
     context_sections = _build_context_sections(dashboard, history_rows, labels, lang)
+    clean_sectors = tuple(_text(s) for s in sectors if _text(s))
+    company_profile = _build_company_profile(result, dashboard, clean_sectors, lang)
 
     return StockReportViewModel(
         code=_text(getattr(result, "code", "")),
@@ -669,13 +766,14 @@ def build_stock_viewmodel(
             _metric(labels.get("sentiment_summary_label", "舆情情绪"), intel.get("sentiment_summary")),
             _metric(labels.get("latest_news_label", "最新动态"), intel.get("latest_news")),
         )),
-        sectors=tuple(_text(s) for s in sectors if _text(s)),
+        sectors=clean_sectors,
         data_sources=_text(getattr(result, "data_sources", None)),
         model_used=_text(normalize_model_used(getattr(result, "model_used", None))) if show_llm_model else "",
         empty_news_disclosure=disclosure,
         financials=tuple(financials),
         dividend=tuple(dividend),
         context_sections=context_sections,
+        company_profile=company_profile,
     )
 
 
